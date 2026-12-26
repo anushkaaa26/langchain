@@ -496,6 +496,24 @@ class Tokenizer:
     """ Function to encode a string to a list of token IDs"""
 
 
+def _is_clean_token_boundary(
+    input_ids: list[int],
+    idx: int,
+    *,
+    min_left: int,
+    tokenizer: Tokenizer,
+) -> bool:
+    """Return True if splitting ``input_ids`` at ``idx`` does not split a character."""
+    if idx <= min_left or idx >= len(input_ids):
+        return True
+    left_lo = max(min_left, idx - 4)
+    right_hi = min(len(input_ids), idx + 4)
+    return (
+        tokenizer.decode(input_ids[left_lo:idx])
+        + tokenizer.decode(input_ids[idx:right_hi])
+    ) == tokenizer.decode(input_ids[left_lo:right_hi])
+
+
 def split_text_on_tokens(*, text: str, tokenizer: Tokenizer) -> list[str]:
     """Split incoming text and return chunks using tokenizer.
 
@@ -518,51 +536,45 @@ def split_text_on_tokens(*, text: str, tokenizer: Tokenizer) -> list[str]:
         chunk_ids = input_ids[start_idx:cur_idx]
         if not chunk_ids:
             break
-        decoded = tokenizer.decode(chunk_ids)
 
         # Avoid splitting multi-token UTF-8 characters across chunk boundaries.
-        if cur_idx < len(input_ids) and decoded.endswith("\ufffd"):
+        if cur_idx < len(input_ids) and not _is_clean_token_boundary(
+            input_ids, cur_idx, min_left=start_idx, tokenizer=tokenizer
+        ):
             for back in range(1, min(4, cur_idx - start_idx)):
                 candidate_end = cur_idx - back
-                probe = tokenizer.decode(
-                    input_ids[candidate_end : min(len(input_ids), candidate_end + 4)]
-                )
-                if probe and not probe.startswith("\ufffd"):
-                    candidate_decoded = tokenizer.decode(
-                        input_ids[start_idx:candidate_end]
-                    )
-                    if not candidate_decoded.endswith("\ufffd"):
-                        cur_idx = candidate_end
-                        decoded = candidate_decoded
-                        break
+                if _is_clean_token_boundary(
+                    input_ids, candidate_end, min_left=start_idx, tokenizer=tokenizer
+                ):
+                    cur_idx = candidate_end
+                    break
 
+        decoded = tokenizer.decode(input_ids[start_idx:cur_idx])
         if decoded:
             splits.append(decoded)
         if cur_idx == len(input_ids):
             break
 
         next_start = max(start_idx + 1, cur_idx - tokenizer.chunk_overlap)
-        if tokenizer.chunk_overlap > 0 and next_start < len(input_ids):
-            next_end = min(next_start + tokenizer.tokens_per_chunk, len(input_ids))
-            if tokenizer.decode(input_ids[next_start:next_end]).startswith("\ufffd"):
-                aligned = False
-                for back in range(1, min(4, next_start - start_idx)):
-                    cand = next_start - back
-                    probe = tokenizer.decode(
-                        input_ids[cand : min(len(input_ids), cand + 4)]
-                    )
-                    if probe and not probe.startswith("\ufffd"):
+        if tokenizer.chunk_overlap > 0 and not _is_clean_token_boundary(
+            input_ids, next_start, min_left=0, tokenizer=tokenizer
+        ):
+            aligned = False
+            for back in range(1, min(4, next_start - start_idx)):
+                cand = next_start - back
+                if _is_clean_token_boundary(
+                    input_ids, cand, min_left=0, tokenizer=tokenizer
+                ):
+                    next_start = cand
+                    aligned = True
+                    break
+            if not aligned:
+                for fwd in range(1, min(4, len(input_ids) - next_start)):
+                    cand = next_start + fwd
+                    if _is_clean_token_boundary(
+                        input_ids, cand, min_left=0, tokenizer=tokenizer
+                    ):
                         next_start = cand
-                        aligned = True
                         break
-                if not aligned:
-                    for fwd in range(1, min(4, len(input_ids) - next_start)):
-                        cand = next_start + fwd
-                        probe = tokenizer.decode(
-                            input_ids[cand : min(len(input_ids), cand + 4)]
-                        )
-                        if probe and not probe.startswith("\ufffd"):
-                            next_start = cand
-                            break
         start_idx = next_start
     return splits

@@ -3157,6 +3157,38 @@ def test_split_text_on_tokens_utf8_boundaries() -> None:
     assert all("\ufffd" not in c for c in overlap_chunks)
     assert all(c in text for c in overlap_chunks)
 
+    # Literal U+FFFD in the input must not be duplicated or split mid-character.
+    literal_text = "é\ufffdX"
+    lit_no_overlap = Tokenizer(
+        chunk_overlap=0,
+        tokens_per_chunk=4,
+        decode=byte_decode,
+        encode=byte_encode,
+    )
+    lit_chunks = split_text_on_tokens(text=literal_text, tokenizer=lit_no_overlap)
+    assert "".join(lit_chunks) == literal_text
+
+    lit_overlap = Tokenizer(
+        chunk_overlap=3,
+        tokens_per_chunk=4,
+        decode=byte_decode,
+        encode=byte_encode,
+    )
+    lit_overlap_chunks = split_text_on_tokens(text=literal_text, tokenizer=lit_overlap)
+    assert all(c in literal_text for c in lit_overlap_chunks)
+
+    literal_text_2 = "é\ufffdé"
+    lit_chunks_2 = split_text_on_tokens(
+        text=literal_text_2,
+        tokenizer=Tokenizer(
+            chunk_overlap=0,
+            tokens_per_chunk=6,
+            decode=byte_decode,
+            encode=byte_encode,
+        ),
+    )
+    assert "".join(lit_chunks_2) == literal_text_2
+
 
 @pytest.mark.requires("bs4")
 @pytest.mark.requires("lxml")
